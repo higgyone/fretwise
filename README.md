@@ -198,6 +198,13 @@ reading the part: the fretboard and timeline run from a clock of their own.
 - **Jump 5 seconds** — shift with the arrow keys
 - **Speed** — 50%, 75% or 100%, keeping your place when you switch
 - **Loop** — drag across the timeline; click it to seek
+- **Back to start** — the `⏮ Start` button or Home; with a loop set, it goes
+  to the start of the loop
+- **Note names on hover** — point at a bar on the timeline to see its note,
+  degree, string and fret; the button beside `Start` turns this off and on
+- **Instruments** — when `separate` has run, `render` also renders every
+  stem, and the page shows a button per instrument to take it out of the
+  mix or put it back; shift-click one to hear it alone
 - **Confidence** — dots are shaded by how strongly the note was detected,
   relative to this clip. Faint and hollow means less certain than what is
   around it. `Hide below` removes the weakest, and where to draw that line is

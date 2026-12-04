@@ -18,6 +18,7 @@ from pathlib import Path
 from statistics import quantiles
 
 from .fretboard import DEFAULT_MAX_FRET, STANDARD_TUNING
+from .separate import STEMS
 from .stretch import DEFAULT_SPEEDS, speed_label
 
 TEMPLATE = Path(__file__).parent / "templates" / "practice.html"
@@ -38,6 +39,7 @@ class Page:
     notes: int
     speeds: dict[float, str]
     missing_audio: list[str]
+    stems: list[str] | None = None
 
 
 def note_payload(note) -> dict:
@@ -90,6 +92,7 @@ def build_payload(
     default_speed: float,
     duration: float | None = None,
     max_fret: int = DEFAULT_MAX_FRET,
+    stems: dict[str, dict[float, str]] | None = None,
 ) -> dict:
     """Everything the page needs, as one JSON-serialisable object."""
     if not speeds:
@@ -113,6 +116,16 @@ def build_payload(
             {"speed": speed, "file": speeds[speed]} for speed in sorted(speeds)
         ],
         "defaultSpeed": default_speed,
+        # Separated instruments the page can mix in and out, each rendered at
+        # every speed the full mix is, so switching speed keeps the mix.
+        "stems": [
+            {
+                "name": name,
+                "files": [{"speed": speed, "file": files[speed]} for speed in sorted(speeds)],
+            }
+            for name, files in (stems or {}).items()
+            if all(speed in files for speed in speeds)
+        ],
     }
 
 
@@ -148,6 +161,18 @@ def find_speeds(
     return present, missing
 
 
+def find_stems(
+    work_dir: Path, stem: str = "clip", speeds: tuple[float, ...] = DEFAULT_SPEEDS
+) -> dict[str, dict[float, str]]:
+    """Separated stems rendered at every speed, ready for the page's mixer."""
+    found: dict[str, dict[float, str]] = {}
+    for name in STEMS:
+        files, missing = find_speeds(work_dir, stem=f"{stem}-{name}", speeds=speeds)
+        if files and not missing:
+            found[name] = files
+    return found
+
+
 def write_page(
     notes,
     work_dir: Path | str,
@@ -164,12 +189,15 @@ def write_page(
     work_dir.mkdir(parents=True, exist_ok=True)
 
     found, missing = find_speeds(work_dir, speeds=speeds)
+    stems = find_stems(work_dir, speeds=speeds)
     payload = build_payload(
-        notes, key=key, speeds=found, default_speed=default_speed, max_fret=max_fret
+        notes, key=key, speeds=found, default_speed=default_speed, max_fret=max_fret,
+        stems=stems,
     )
 
     destination = work_dir / filename
     destination.write_text(render_page(payload, title=title), encoding="utf-8")
     return Page(
-        path=destination, notes=len(notes), speeds=found, missing_audio=missing
+        path=destination, notes=len(notes), speeds=found, missing_audio=missing,
+        stems=[entry["name"] for entry in payload["stems"]],
     )

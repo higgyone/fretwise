@@ -284,6 +284,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--backend", default="ffmpeg", choices=("ffmpeg", "librosa"),
         help="ffmpeg's atempo (default) or librosa's phase vocoder",
     )
+    render_cmd.add_argument(
+        "--no-stems", action="store_true",
+        help="skip rendering the separated stems the page's instrument mixer plays",
+    )
 
     sonify_cmd = subcommands.add_parser(
         "sonify", help="play the detected notes back, to check them by ear"
@@ -820,6 +824,8 @@ def run_view(args: argparse.Namespace) -> int:
 
     speeds = ", ".join(f"{speed:g}x" for speed in sorted(page.speeds))
     print(f"{page.path}  ({page.notes} notes, speeds: {speeds or 'none'})")
+    if page.stems:
+        print("  instrument mixer: " + ", ".join(page.stems))
     if page.missing_audio:
         print("  missing audio, so those speeds are not offered: "
               + ", ".join(page.missing_audio))
@@ -839,6 +845,20 @@ def run_render(args: argparse.Namespace) -> int:
         clip, speeds=speeds, out_dir=args.work_dir, backend=args.backend
     ).items()):
         print(f"  {speed:>5g}x -> {path}")
+
+    if args.no_stems or args.clip is not None:
+        return 0
+    # Each stem gets the same speeds, so the page can mix instruments in and
+    # out at whatever speed is being practised.
+    for stem in STEMS:
+        source = args.work_dir / f"{clip.stem}-{stem}.wav"
+        if not source.exists():
+            continue
+        print(f"rendering {stem} stem...")
+        for speed, path in sorted(render_speeds(
+            source, speeds=speeds, out_dir=args.work_dir, backend=args.backend
+        ).items()):
+            print(f"  {speed:>5g}x -> {path}")
     return 0
 
 

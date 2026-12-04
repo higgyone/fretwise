@@ -61,6 +61,23 @@
     border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.9rem;
   }
   .warn code { color: #ffd9a0; }
+  .timeline-panel { position: relative; }
+  .timeline-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+  .timeline-row .hint { margin-top: 0; }
+  .timeline-row button { white-space: nowrap; flex: 0 0 auto; }
+  .tip {
+    position: absolute; pointer-events: none; z-index: 2;
+    background: #0d0f12; border: 1px solid var(--now); border-radius: 8px;
+    padding: 4px 9px; font-size: 0.82rem; white-space: nowrap;
+    font-variant-numeric: tabular-nums; transform: translate(-50%, calc(-100% - 10px));
+  }
+  .tip b { color: var(--now); font-weight: 600; }
+  .tip span { color: var(--dim); margin-left: 6px; }
+  .mixer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .mixer .label { color: var(--dim); font-size: 0.85rem; margin-right: 4px; }
+  .mixer button { text-transform: capitalize; }
+  .mixer button[aria-pressed="false"] { color: var(--dim); text-decoration: line-through; }
+  .mixer button.preset { text-transform: none; text-decoration: none; color: var(--ink); }
 </style>
 </head>
 <body>
@@ -94,11 +111,16 @@
   </div>
 </div>
 
-<div class="panel">
+<div class="panel timeline-panel" id="timelinepanel">
   <svg id="timeline" viewBox="0 0 1000 90" role="img" aria-label="Note timeline"></svg>
-  <div class="hint">
-    Click the timeline to seek. Drag across it to set a loop.
-    Left and right arrows step from note to note; hold shift to jump 5 seconds.
+  <div class="tip" id="tip" hidden></div>
+  <div class="timeline-row">
+    <button id="tostart" title="Back to the start (Home key). With a loop set, back to the start of the loop.">&#9198; Start</button>
+    <button id="hovertoggle" aria-pressed="true" title="Show the note under the mouse pointer on the timeline">Note names on hover</button>
+    <div class="hint">
+      Click the timeline to seek. Drag across it to set a loop.
+      Left and right arrows step from note to note; hold shift to jump 5 seconds.
+    </div>
   </div>
 </div>
 
@@ -117,6 +139,17 @@
   <span class="spacer"></span>
   <button id="loopclear">Clear loop</button>
   <span class="readout" id="loopreadout">no loop</span>
+</div>
+
+<div class="panel" id="mixerpanel" hidden>
+  <div class="mixer" id="mixer">
+    <span class="label">Instruments</span>
+  </div>
+  <div class="hint">
+    Click an instrument to take it out or put it back in. Click it with shift
+    held to hear it on its own. Separation is not perfect, so a little of one
+    instrument can bleed into another.
+  </div>
 </div>
 
 <script id="data" type="application/json">__DATA__</script>
@@ -333,6 +366,90 @@ timeline.addEventListener("pointermove", e => {
   const to = timeAt(e);
   if (Math.abs(to - dragFrom) > 0.15) setLoop(Math.min(dragFrom, to), Math.max(dragFrom, to));
 });
+// Naming the note under the pointer. The nearest bar within reach wins, so a
+// thin bar can be picked out without having to land on it exactly.
+const tip = document.getElementById("tip");
+const tipPanel = document.getElementById("timelinepanel");
+const hoverRing = make("rect", {
+  width: 0, height: 0, rx: 3, fill: "none", stroke: "var(--now)", "stroke-width": 1.5,
+  "pointer-events": "none", visibility: "hidden"
+}, timeline);
+const REACH_PX = 12;
+
+function noteAt(event) {
+  const box = timeline.getBoundingClientRect();
+  const perUnit = box.width / TL_W;
+  const x = (event.clientX - box.left) / perUnit;
+  const y = (event.clientY - box.top) / (box.height / TL_H);
+  let best = null, bestDist = REACH_PX;
+  for (const n of DATA.notes) {
+    if (!strongEnough(n)) continue;
+    const x0 = timeX(n.time), x1 = x0 + Math.max(timeX(n.duration), 1.5);
+    const dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
+    const dy = Math.abs(y - noteY(n.midi));
+    const dist = Math.hypot(dx, dy) * perUnit;
+    if (dist < bestDist) { best = n; bestDist = dist; }
+  }
+  return best;
+}
+
+function hideTip() {
+  tip.hidden = true;
+  hoverRing.setAttribute("visibility", "hidden");
+}
+
+function showTip(event) {
+  const n = noteAt(event);
+  if (!n) { hideTip(); return; }
+  const x = timeX(n.time), w = Math.max(timeX(n.duration), 1.5);
+  hoverRing.setAttribute("x", x - 2);
+  hoverRing.setAttribute("y", noteY(n.midi) - 4);
+  hoverRing.setAttribute("width", w + 4);
+  hoverRing.setAttribute("height", 8);
+  hoverRing.setAttribute("visibility", "visible");
+
+  tip.innerHTML = "";
+  const name = document.createElement("b");
+  name.textContent = n.note;
+  tip.appendChild(name);
+  const parts = [];
+  if (n.numeral || n.degree) parts.push(n.numeral || n.degree);
+  if (n.string) parts.push("string " + n.string + " fret " + n.fret);
+  parts.push(clock(n.time));
+  parts.push(Math.round(n.confidence * 100) + "% strength");
+  for (const part of parts) {
+    const span = document.createElement("span");
+    span.textContent = part;
+    tip.appendChild(span);
+  }
+  const box = timeline.getBoundingClientRect();
+  const panelBox = tipPanel.getBoundingClientRect();
+  const left = box.left - panelBox.left + (x + w / 2) * box.width / TL_W;
+  const top = box.top - panelBox.top + (noteY(n.midi) - 3) * box.height / TL_H;
+  tip.hidden = false;
+  const half = tip.offsetWidth / 2;
+  tip.style.left = Math.max(half, Math.min(panelBox.width - half, left)) + "px";
+  tip.style.top = top + "px";
+}
+
+// Whether hovering names notes is remembered between visits to the page.
+let hoverNames = true;
+try { hoverNames = localStorage.getItem("fretwise.hoverNames") !== "off"; } catch (e) {}
+const hoverToggle = document.getElementById("hovertoggle");
+hoverToggle.setAttribute("aria-pressed", String(hoverNames));
+hoverToggle.addEventListener("click", () => {
+  hoverNames = !hoverNames;
+  hoverToggle.setAttribute("aria-pressed", String(hoverNames));
+  try { localStorage.setItem("fretwise.hoverNames", hoverNames ? "on" : "off"); } catch (e) {}
+  if (!hoverNames) hideTip();
+});
+
+timeline.addEventListener("pointermove", e => {
+  if (!hoverNames || dragFrom !== null) { hideTip(); return; }
+  showTip(e);
+});
+timeline.addEventListener("pointerleave", hideTip);
+
 timeline.addEventListener("pointerup", e => {
   const to = timeAt(e);
   if (dragFrom !== null && Math.abs(to - dragFrom) <= 0.15) seek(to);
@@ -434,6 +551,7 @@ function loadSpeed(next, keepAt) {
   audio.src = fileFor(next);
   audio.load();
   applyTime(keepAt);
+  syncStems(true);
 }
 
 function seek(originalTime) {
@@ -465,6 +583,117 @@ const playButton = document.getElementById("play");
 playButton.addEventListener("click", togglePlay);
 audio.addEventListener("play", () => { playButton.textContent = "Pause"; });
 audio.addEventListener("pause", () => { playButton.textContent = "Play"; });
+
+// The instrument mixer. Every stem is the same length as the full mix and
+// rendered at the same speeds, so it can play alongside it. The full mix stays
+// the clock everything else follows: with every instrument in, it is what is
+// heard; with any taken out it plays muted and the chosen stems follow it.
+const stems = (DATA.stems || []).map(entry => ({
+  name: entry.name,
+  files: entry.files,
+  on: true,
+  broken: false,
+  el: null,
+  button: null,
+}));
+
+function stemFile(stem) {
+  const match = stem.files.find(entry => entry.speed === speed);
+  return match ? match.file : null;
+}
+
+function allIn() {
+  return stems.every(stem => stem.on || stem.broken);
+}
+
+// Two media elements never stay locked together by themselves, so each stem is
+// nudged back onto the full mix whenever it wanders further than this.
+const DRIFT = 0.08;
+
+function syncStems(hardSeek) {
+  const mixing = audioUsable && stems.length > 0 && !allIn();
+  audio.muted = mixing;
+  for (const stem of stems) {
+    const wanted = mixing && stem.on && !stem.broken;
+    if (!wanted) {
+      if (stem.el && !stem.el.paused) stem.el.pause();
+      continue;
+    }
+    if (!stem.el) {
+      stem.el = new Audio();
+      stem.el.preload = "auto";
+      stem.el.addEventListener("error", () => {
+        stem.broken = true;
+        stem.button.disabled = true;
+        stem.button.title = "Audio not found: " + stemFile(stem);
+        syncStems(true);
+      });
+      stem.el.addEventListener("loadedmetadata", () => syncStems(true));
+    }
+    const file = stemFile(stem);
+    if (stem.el.dataset.file !== file) {
+      stem.el.dataset.file = file;
+      stem.el.src = file;
+      stem.el.load();
+      continue;  // picked up again once its metadata arrives
+    }
+    if (stem.el.readyState < 1 || audio.readyState < 1 || audio.seeking) continue;
+    const target = audio.currentTime;
+    if (!stem.el.seeking && (hardSeek || Math.abs(stem.el.currentTime - target) > DRIFT)) {
+      stem.el.currentTime = target;
+    }
+    if (!audio.paused && stem.el.paused) stem.el.play().catch(() => {});
+    if (audio.paused && !stem.el.paused) stem.el.pause();
+  }
+}
+
+for (const name of ["play", "pause", "seeked", "loadedmetadata"]) {
+  audio.addEventListener(name, () => syncStems(name !== "play"));
+}
+
+function drawMixer() {
+  for (const stem of stems) {
+    stem.button.setAttribute("aria-pressed", String(stem.on));
+  }
+}
+
+if (stems.length) {
+  document.getElementById("mixerpanel").hidden = false;
+  const mixer = document.getElementById("mixer");
+  for (const stem of stems) {
+    const button = document.createElement("button");
+    button.textContent = stem.name;
+    button.addEventListener("click", e => {
+      if (e.shiftKey) {
+        for (const other of stems) other.on = other === stem;
+      } else {
+        stem.on = !stem.on;
+      }
+      drawMixer();
+      syncStems(true);
+    });
+    stem.button = button;
+    mixer.appendChild(button);
+  }
+  const presets = [
+    ["Everything", () => true],
+    ["Guitar only", stem => stem.name === "guitar"],
+    ["No guitar", stem => stem.name !== "guitar"],
+  ];
+  for (const [label, keep] of presets) {
+    if (label !== "Everything" && !stems.some(stem => stem.name === "guitar")) continue;
+    const button = document.createElement("button");
+    button.className = "preset";
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      for (const stem of stems) stem.on = keep(stem);
+      drawMixer();
+      syncStems(true);
+    });
+    mixer.appendChild(button);
+  }
+  drawMixer();
+}
 
 // Stepping from note to note, so a phrase can be worked through one note at
 // a time without the audio running away. Onsets are used rather than every
@@ -500,6 +729,11 @@ function stepNote(direction) {
   seek(next);
 }
 
+function toStart() {
+  seek(loopStart !== null ? loopStart : 0);
+}
+document.getElementById("tostart").addEventListener("click", toStart);
+
 document.getElementById("nextnote").addEventListener("click", () => stepNote(1));
 document.getElementById("prevnote").addEventListener("click", () => stepNote(-1));
 
@@ -507,6 +741,10 @@ document.addEventListener("keydown", e => {
   if (e.code === "Space") {
     e.preventDefault();
     togglePlay();
+  }
+  if (e.code === "Home") {
+    e.preventDefault();
+    toStart();
   }
   if (e.code === "ArrowLeft") {
     e.preventDefault();
@@ -532,6 +770,8 @@ function frame() {
     silentTime = Math.min(DATA.duration, silentTime + (now - lastTick) / 1000);
   }
   lastTick = now;
+
+  if (stems.length && !allIn()) syncStems(false);
 
   const t = currentTime();
   if (loopStart !== null && (t >= loopEnd || t < loopStart - 0.25)) seek(loopStart);
